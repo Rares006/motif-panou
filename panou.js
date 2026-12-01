@@ -1420,6 +1420,7 @@ window.addEventListener('resize', () => {
 // ─── Login ────────────────────────────────────────────────
 
 function showLogin(message) {
+  liveStop();
   $('#app').hidden = true;
   $('#sheet').hidden = true;
   $('#login').hidden = false;
@@ -1432,6 +1433,54 @@ function showApp(email) {
   state.email = email || '';
   $('#login').hidden = true;
   $('#app').hidden = false;
+  liveStart();
+}
+
+// ─── Pe loc ───────────────────────────────────────────────
+// Baza de date anunță canalul privat „admin” când se schimbă ceva (o sesizare
+// nouă, un tichet, o eroare, starea unei sarcini Veghe). Anunțul nu duce
+// conținut: panoul își citește din nou datele prin funcția admin. Dacă scrii
+// ceva în clipa aceea, nu se atinge nimic, ca să nu pierzi textul: apare doar
+// un mesaj. Dacă canalul nu merge, panoul rămâne cum era (↻ și revenirea în
+// pagină). Ce s-a întâmplat cât conexiunea a fost căzută se ia la reconectare.
+let liveChannel = null, liveTimer = 0, liveWasDown = false;
+
+function liveBusyTyping() {
+  const el = document.activeElement;
+  return !!el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !!el.closest('#app, #sheet') && (el.value || '').length > 0;
+}
+
+function liveRefresh() {
+  if ($('#app').hidden) return;
+  if (document.visibilityState !== 'visible') { state.loadedAt = 0; return; }   // la revenire se reia singur
+  if (liveBusyTyping()) { toast('Date noi. Apasă ↻ după ce termini de scris.'); return; }
+  if (state.sheet) refreshSheet(); else load();
+}
+
+async function liveStart() {
+  if (DEMO || !sb || liveChannel) return;
+  const s = await session();
+  if (!s) return;
+  sb.realtime.setAuth(s.access_token);
+  liveChannel = sb.channel('admin', { config: { private: true } })
+    .on('broadcast', { event: 'schimbat' }, () => {
+      clearTimeout(liveTimer);
+      liveTimer = setTimeout(liveRefresh, 700);   // mai multe schimbări deodată, o singură citire
+    })
+    .subscribe(status => {
+      if (status === 'SUBSCRIBED') {
+        if (liveWasDown) liveRefresh();
+        liveWasDown = false;
+      } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        liveWasDown = true;
+      }
+    });
+}
+
+function liveStop() {
+  clearTimeout(liveTimer);
+  if (liveChannel && sb) sb.removeChannel(liveChannel);
+  liveChannel = null;
 }
 
 $('#loginForm').addEventListener('submit', async (e) => {
